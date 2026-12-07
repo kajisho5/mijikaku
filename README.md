@@ -1,6 +1,28 @@
-# mijikaku
+<p align="center"><img src="brand/app-icon.svg" width="128" alt="mijikaku のアイコン"></p>
 
-日本語の返答を、**読み手がすぐ判断できる形**にする Agent Skill です。
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo/mijikaku-wordmark-white.svg">
+    <img src="brand/logo/mijikaku-wordmark-black.svg" height="48" alt="mijikaku">
+  </picture>
+</h1>
+
+<p align="center"><b>日本語の返事を、一文目で。</b><br>
+中身を落とさず、読み手がすぐ判断できる形にする Agent Skill です。</p>
+
+<p align="center">
+  <a href="https://github.com/kajisho5/mijikaku/releases/latest"><b>ダウンロード</b></a> ·
+  <a href="#入れ方">入れ方</a> ·
+  <a href="docs/honest-numbers.md">正直な数字</a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/kajisho5/mijikaku/actions/workflows/test.yml"><img alt="テスト" src="https://github.com/kajisho5/mijikaku/actions/workflows/test.yml/badge.svg"></a>
+  <a href="https://github.com/kajisho5/mijikaku/releases/latest"><img alt="最新のリリース" src="https://img.shields.io/github/v/release/kajisho5/mijikaku?label=release&color=141414"></a>
+  <a href="LICENSE"><img alt="ライセンス" src="https://img.shields.io/badge/license-MIT-141414.svg"></a>
+</p>
+
+![同じ質問への答えを2つ並べた例。「簡潔に答えてください。」だけの答えは102字、mijikaku の答えは71字。](docs/images/example.png)
 
 ものさしは文字数でもトークン数でもありません。読み手が「分かった、次はこうしよう」と決められるまでの時間です。スマホで読む人を前提にしています。
 
@@ -101,6 +123,10 @@ python3 -m unittest discover -s tests
 詳しくは [evals/README.md](evals/README.md) を見てください。
 
 簡易の計測では、「簡潔に」の一言だけと比べて、答えの文字数が中央値で34%減り、中身の検査も一番よい結果でした。ただし、最初に作った決まりでは逆に63%長くなっていました。その経緯、計測の弱点、向かない場面は [正直な数字](docs/honest-numbers.md) に書いています。
+
+## ロゴと画像
+
+`brand/` にアイコン、ロゴ、ソーシャルプレビュー、`docs/images/` に例の画像があります。作り直すときは `python3 scripts/make_brand.py` を実行します（fontTools と rsvg-convert が必要です）。例の画像は、計測の記録の実際の答えから作ります。
 
 ## ライセンス
 
