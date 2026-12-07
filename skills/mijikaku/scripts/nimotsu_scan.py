@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """毎回読み込まれる「荷物」の大きさを一覧にする。
 
+対象は Claude Code の置き場所（~/.claude と、プロジェクトの .claude）。
+ほかのエージェントでは置き場所が違うので、--extra-dir でスキルのフォルダを足す。
+
 使い方:
-  python3 nimotsu_scan.py [プロジェクトのフォルダ]
+  python3 nimotsu_scan.py [プロジェクトのフォルダ] [--extra-dir <フォルダ> ...]
+
+  --extra-dir  スキル（<名前>/SKILL.md）か指示ファイルが入ったフォルダを足す。何度でも指定できる。
 
 調べるもの:
   - 指示ファイル（CLAUDE.md、CLAUDE.local.md、AGENTS.md）の全文
@@ -18,6 +23,7 @@
 """
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import sys
@@ -58,7 +64,7 @@ def skill_listing(text: str) -> tuple[str, str] | None:
     return fields.get("name", ""), fields.get("description", "")
 
 
-def scan(user_dir: Path, project_dir: Path) -> list[dict]:
+def scan(user_dir: Path, project_dir: Path, extra_dirs: list[Path] | None = None) -> list[dict]:
     """荷物の一覧を返す。大きい順。"""
     items: list[dict] = []
     seen: set[Path] = set()
@@ -101,6 +107,10 @@ def scan(user_dir: Path, project_dir: Path) -> list[dict]:
         add_instruction(project_dir / ".claude" / name, "プロジェクト用")
     add_skills(user_dir / "skills", "利用者用")
     add_skills(project_dir / ".claude" / "skills", "プロジェクト用")
+    for extra in extra_dirs or []:
+        for name in INSTRUCTION_NAMES:
+            add_instruction(extra / name, "追加")
+        add_skills(extra, "追加")
 
     items.sort(key=lambda item: (item["chars"] is None, -(item["chars"] or 0), item["name"]))
     return items
@@ -124,15 +134,29 @@ def build_report(items: list[dict]) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) > 2 or (len(argv) == 2 and argv[1] in {"-h", "--help"}):
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("project", nargs="?")
+    parser.add_argument("--extra-dir", action="append", default=[])
+    parser.add_argument("-h", "--help", action="store_true")
+    try:
+        args = parser.parse_args(argv[1:])
+    except SystemExit:
         print(__doc__, file=sys.stderr)
         return 2
-    project_dir = Path(argv[1]) if len(argv) == 2 else Path.cwd()
-    if not project_dir.is_dir():
-        print(f"フォルダが見つかりません: {project_dir}", file=sys.stderr)
+    if args.help:
+        print(__doc__, file=sys.stderr)
         return 2
+    project_dir = Path(args.project) if args.project else Path.cwd()
+    folders = [project_dir] + [Path(d) for d in args.extra_dir]
+    for folder in folders:
+        if not folder.is_dir():
+            print(f"フォルダが見つかりません: {folder}", file=sys.stderr)
+            return 2
     user_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    print(build_report(scan(user_dir, project_dir)))
+    items = scan(user_dir, project_dir, [Path(d) for d in args.extra_dir])
+    print(build_report(items))
+    if not user_dir.is_dir() and not args.extra_dir:
+        print(f"注意: Claude Code の置き場所（{user_dir}）がありません。ほかのエージェントなら --extra-dir でスキルのフォルダを足してください。")
     return 0
 
 

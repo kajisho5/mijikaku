@@ -75,6 +75,26 @@ class ScanTest(unittest.TestCase):
         missing = subprocess.run([sys.executable, str(SCRIPT), str(self.project / "nai")], capture_output=True, text=True, env=env)
         self.assertEqual(missing.returncode, 2)
 
+    def test_extra_dir(self):
+        extra = Path(self.tmp.name) / "other-agent"
+        write(extra / "notes" / "SKILL.md", "---\nname: notes\ndescription: 別の場所のスキル\n---\n")
+        write(extra / "AGENTS.md", "お" * 40)
+        items = ns.scan(self.user, self.project, [extra])
+        found = {(i["name"].split("/")[-1], i["where"]) for i in items}
+        self.assertIn(("notes", "追加"), found)
+        self.assertIn(("AGENTS.md", "追加"), found)
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.user))
+        done = subprocess.run([sys.executable, str(SCRIPT), str(self.project), "--extra-dir", str(extra)],
+                              capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("| notes | スキルの説明文 | 追加 |", done.stdout)
+
+    def test_warns_when_claude_code_folder_is_missing(self):
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(Path(self.tmp.name) / "nai"))
+        done = subprocess.run([sys.executable, str(SCRIPT), str(self.project)], capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("--extra-dir", done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
