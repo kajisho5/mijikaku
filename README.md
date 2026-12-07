@@ -1,11 +1,16 @@
-<p align="center"><img src="brand/app-icon.svg" width="128" alt="mijikaku のアイコン"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/app-icon-dark.svg">
+    <img src="brand/app-icon.svg" width="128" alt="mijikaku のアイコン">
+  </picture>
+</p>
 
-<h1 align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="brand/logo/mijikaku-wordmark-white.svg">
     <img src="brand/logo/mijikaku-wordmark-black.svg" height="48" alt="mijikaku">
   </picture>
-</h1>
+</p>
 
 <p align="center"><b>日本語の返事を、一文目で。</b><br>
 中身を落とさず、読み手がすぐ判断できる形にする Agent Skill です。</p>
