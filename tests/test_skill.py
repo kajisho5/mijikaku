@@ -35,7 +35,7 @@ class SkillFileTest(unittest.TestCase):
 
     def test_linked_files_exist(self):
         links = re.findall(r"\]\(([^)]+\.md)\)", self.body)
-        self.assertEqual(sorted(links), ["kikinaoshi.md", "shukusho.md", "yomu.md"])
+        self.assertEqual(sorted(links), ["kikinaoshi.md", "nimotsu.md", "shukusho.md", "yomu.md"])
         for link in links:
             self.assertTrue((SKILL_DIR / link).is_file(), link)
 
