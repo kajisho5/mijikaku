@@ -26,8 +26,12 @@ class SkillListingTest(unittest.TestCase):
         self.assertEqual(ns.skill_listing(text), ("sample", "一行目 二行目"))
 
     def test_no_frontmatter(self):
-        self.assertIsNone(ns.skill_listing("# ただの文章"))
-        self.assertIsNone(ns.skill_listing("---\nlicense: MIT\n---\n"))
+        self.assertEqual(ns.skill_listing("# ただの文章"), ns.REASON_NO_FRONTMATTER)
+        self.assertEqual(ns.skill_listing("---\nlicense: MIT\n---\n"), ns.REASON_NO_FIELDS)
+
+    def test_block_description_with_blank_line(self):
+        text = "---\nname: sample\ndescription: >\n  一段落目\n\n  二段落目\nlicense: MIT\n---\n"
+        self.assertEqual(ns.skill_listing(text), ("sample", "一段落目 二段落目"))
 
 
 class ScanTest(unittest.TestCase):
@@ -57,7 +61,8 @@ class ScanTest(unittest.TestCase):
     def test_report(self):
         report = ns.build_report(ns.scan(self.user, self.project))
         self.assertIn("合計: 477 文字（5 件）", report)
-        self.assertIn("読めません", report)
+        self.assertIn(ns.REASON_NO_FRONTMATTER, report)
+        self.assertIn("数えられなかったもの: 1 件", report)
         self.assertIn("トークン数ではありません", report)
 
     def test_empty(self):
@@ -88,6 +93,23 @@ class ScanTest(unittest.TestCase):
                               capture_output=True, text=True, env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("| notes | スキルの説明文 | 追加 |", done.stdout)
+
+    def test_bom_is_ignored(self):
+        path = self.user / "skills" / "bom" / "SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_bytes("\ufeff---\nname: bom\ndescription: 先頭に BOM\n---\n".encode("utf-8"))
+        items = {i["name"]: i for i in ns.scan(self.user, self.project)}
+        self.assertEqual(items["bom"]["chars"], len("bom") + len("先頭に BOM"))
+
+    def test_skill_folder_itself_and_missing_extra(self):
+        skill = Path(self.tmp.name) / "one-skill"
+        write(skill / "SKILL.md", "---\nname: one\ndescription: 単体\n---\n")
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.user))
+        done = subprocess.run([sys.executable, str(SCRIPT), str(self.project), "--extra-dir", str(skill),
+                               "--extra-dir", str(Path(self.tmp.name) / "nai")], capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("| one | スキルの説明文 | 追加 | 5 |", done.stdout)
+        self.assertIn("飛ばします", done.stdout)
 
     def test_warns_when_claude_code_folder_is_missing(self):
         env = dict(os.environ, CLAUDE_CONFIG_DIR=str(Path(self.tmp.name) / "nai"))
