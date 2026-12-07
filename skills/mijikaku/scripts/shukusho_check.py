@@ -3,13 +3,17 @@
 
 使い方:
   python3 shukusho_check.py backup <ファイル>
-  python3 shukusho_check.py check <控え> <縮めた後のファイル>
+  python3 shukusho_check.py check <控え> <縮めた後のファイル> [--ok-missing 1,2,3]
+
+  --ok-missing  わざと消した数値をカンマ区切りで申告する（例の番号をまとめたときなど）。
+                申告した数値は、消えても移っても不合格にしない。結果に必ず表示する。
 
 控えは、縮める作業を始めるときに1つだけ作る（名前に日時が入る）。
 その回の点検はいつもこの控えと比べ、戻すときもこの控えから戻す。
 残すのは、最初の控え（初めて縮める前の元）と、直近の2つ。それより古いものは
 backup のときに消し、消したことを表示する。最初の控えと、今作った控えは消さない。
-ツールの付ける名前（.original か .original-日時）でないファイルは、控えに数えない。
+名前の形（.original か .original-日時）で控えを見分ける。中身や作った経緯は見ないので、
+控えのフォルダに手でファイルを置かないこと。backup のたびに最初の控えを表示する。
 
 終了コード: 0 合格 / 1 不合格 / 2 対象外または秘密情報の疑い
 
@@ -46,8 +50,10 @@ FENCE = re.compile(r"^(`{3,}|~{3,})")
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 INLINE_CODE = re.compile(r"`([^`\n]+)`")
 URL = re.compile(r"https?://[^\s<>()\"'`）」、。]+")
-NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
-LIST_NUMBER = re.compile(r"^\s*\d{1,3}[.)]\s")
+# 日付や時刻（2026-12-07、17:00）は1つの数値として扱う。入れ替えを見逃さないため
+NUMBER = re.compile(r"\d+(?:[.,:/\-]\d+)*")
+# 箇条書きの番号とみなすのは 1〜99 だけ。行頭の年号や金額（2026.、500.）は数値として点検する
+LIST_NUMBER = re.compile(r"^\s*\d{1,2}[.)]\s")
 TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 NEGATION = re.compile(
     r"ない|ません|禁止|せず|だけ|のみ|以外|ただし|\b(?:not|never|no|only|except)\b",
@@ -73,12 +79,15 @@ def split_parts(text: str) -> dict:
     lines = text.splitlines()
     frontmatter = ""
     start = 0
+    unclosed = False
     if lines and lines[0].strip() == "---":
         for i in range(1, len(lines)):
             if lines[i].strip() == "---":
                 frontmatter = "\n".join(lines[: i + 1])
                 start = i + 1
                 break
+        else:
+            unclosed = True
 
     headings: list[str] = []
     blocks: list[str] = []
@@ -87,7 +96,10 @@ def split_parts(text: str) -> dict:
     fence_mark: str | None = None
     current: list[str] = []
     for line in lines[start:]:
-        match = FENCE.match(line.strip())
+        stripped_line = line.strip()
+        match = FENCE.match(stripped_line)
+        if match and fence_mark is None and len(stripped_line) > len(match.group(1)) * 2 and stripped_line.endswith(match.group(1)):
+            match = None  # ```code``` のように1行で閉じている行は囲みの始まりにしない
         if fence_mark is None:
             if match:
                 fence_mark = match.group(1)
@@ -127,6 +139,7 @@ def split_parts(text: str) -> dict:
 
     return {
         "frontmatter": frontmatter,
+        "unclosed": unclosed,
         "headings": headings,
         "blocks": blocks,
         "inline": set(INLINE_CODE.findall(prose_text)),
@@ -138,14 +151,20 @@ def split_parts(text: str) -> dict:
     }
 
 
-def compare(original: str, compressed: str) -> tuple[list[str], list[str]]:
-    """元と縮めた後を比べ、(不合格の理由, 注意) を返す。"""
+def compare(original: str, compressed: str, ok_missing: set[str] | None = None) -> tuple[list[str], list[str]]:
+    """元と縮めた後を比べ、(不合格の理由, 注意) を返す。ok_missing は申告して消した数値。"""
     errors: list[str] = []
     warnings: list[str] = []
+    ok_missing = ok_missing or set()
     a = split_parts(original)
     b = split_parts(compressed)
+    for key in ("numbers",):
+        a[key] = a[key] - ok_missing
+    a["placed"] = {(s, n) for s, n in a["placed"] if n not in ok_missing}
 
-    if a["frontmatter"] != b["frontmatter"]:
+    if a["unclosed"]:
+        errors.append("元のファイルの設定欄（先頭の ---）が閉じていません。元を直してから縮めてください")
+    elif a["frontmatter"] != b["frontmatter"]:
         errors.append("ファイル先頭の設定欄（--- の部分）が変わっています")
     if a["headings"] != b["headings"]:
         missing = [h for h in a["headings"] if h not in b["headings"]]
@@ -208,7 +227,7 @@ def cmd_backup(target: str) -> int:
         print(f"中止: {reason}", file=sys.stderr)
         return 2
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         print("中止: UTF-8 の文章として読めません", file=sys.stderr)
         return 2
@@ -216,6 +235,14 @@ def cmd_backup(target: str) -> int:
     if reason:
         print(f"中止: {reason}", file=sys.stderr)
         return 2
+    try:
+        return _make_backup(path, text)
+    except OSError as exc:
+        print(f"中止: 控えを書けません（{exc.strerror or exc}）", file=sys.stderr)
+        return 2
+
+
+def _make_backup(path: Path, text: str) -> int:
     digest = hashlib.sha256(str(path.parent).encode("utf-8")).hexdigest()[:8]
     folder = backup_dir() / f"{path.parent.name or 'root'}-{digest}"
     folder.mkdir(parents=True, exist_ok=True)
@@ -232,6 +259,9 @@ def cmd_backup(target: str) -> int:
     print("この回の点検と、戻すときの元は、この控えです。")
     for old in prune_backups(folder, path.name, protect=dest):
         print(f"古い控えを消しました: {old.name}")
+    first = list_backups(folder, path.name)[0]
+    if first != dest:
+        print(f"最初の控え: {first}")
     return 0
 
 
@@ -268,19 +298,21 @@ def prune_backups(folder: Path, name: str, keep_recent: int = 2, protect: Path |
     return removed
 
 
-def cmd_check(original: str, compressed: str) -> int:
+def cmd_check(original: str, compressed: str, ok_missing: set[str] | None = None) -> int:
     a_path, b_path = Path(original), Path(compressed)
     for p in (a_path, b_path):
         if not p.is_file():
             print(f"ファイルが見つかりません: {p}", file=sys.stderr)
             return 2
     try:
-        a = a_path.read_text(encoding="utf-8")
-        b = b_path.read_text(encoding="utf-8")
+        a = a_path.read_text(encoding="utf-8-sig")
+        b = b_path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError:
         print("中止: UTF-8 の文章として読めません", file=sys.stderr)
         return 2
-    errors, warnings = compare(a, b)
+    errors, warnings = compare(a, b, ok_missing)
+    if ok_missing:
+        print("申告して消した数値: " + "、".join(sorted(ok_missing)) + "（報告に書くこと）")
     for w in warnings:
         print(f"注意: {w}")
     if errors:
@@ -298,6 +330,12 @@ def main(argv: list[str]) -> int:
         return cmd_backup(argv[2])
     if len(argv) == 4 and argv[1] == "check":
         return cmd_check(argv[2], argv[3])
+    if len(argv) == 6 and argv[1] == "check" and argv[4] == "--ok-missing":
+        allowed = {v.strip() for v in argv[5].split(",") if v.strip()}
+        if not allowed:
+            print("--ok-missing に数値がありません", file=sys.stderr)
+            return 2
+        return cmd_check(argv[2], argv[3], allowed)
     print(__doc__, file=sys.stderr)
     return 2
 

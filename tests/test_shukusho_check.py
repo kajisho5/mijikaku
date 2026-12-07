@@ -127,6 +127,47 @@ class CompareTest(unittest.TestCase):
         self.assertTrue(any("見出し" in e for e in errors), errors)
         self.assertFalse(any("別の見出し" in e for e in errors), errors)
 
+    def test_declared_missing_numbers_pass(self):
+        a = "# 確認\n\n例1：ケーブルを確認してください。\n例2：入力切替を確認してください。\n例3：電源を確認してください。\n"
+        b = "# 確認\n\nケーブル、入力切替、電源を確認する。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertTrue(any("数値が消えています" in e for e in errors), errors)
+        errors, _ = sc.compare(a, b, {"1", "2", "3"})
+        self.assertEqual(errors, [])
+        errors, _ = sc.compare(a, b, {"1", "2"})
+        self.assertTrue(any("数値が消えています: 3" in e for e in errors), errors)
+
+    def test_swapped_date_fails(self):
+        a = "# 期限\n\n締切は 2026-12-07 です。必ず守るようにしてください。\n"
+        b = "# 期限\n\n締切は 2026-07-12。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertTrue(any("2026-12-07" in e for e in errors), errors)
+
+    def test_amount_at_line_start_is_a_value(self):
+        a = "# 料金\n\n500. 円の手数料がかかりますので、ご注意ください。\n"
+        b = "# 料金\n\n600. 円の手数料。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertTrue(any("500" in e for e in errors), errors)
+
+    def test_duplicate_number_may_be_merged(self):
+        a = "# 料金\n\n- 入場は 5000 円です。\n- 入場料は、5000 円となっております。\n"
+        b = "# 料金\n\n- 入場は 5000 円。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertEqual(errors, [])
+
+    def test_unclosed_original_frontmatter_is_named(self):
+        a = "---\ntitle: 見本\n\n# 見出し\n\n本文を、丁寧に、書いておきます。\n"
+        b = "---\ntitle: 見本\n\n# 見出し\n\n本文。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertTrue(any("元のファイルの設定欄" in e for e in errors), errors)
+
+    def test_one_line_fence_is_not_a_block(self):
+        a = "# 例\n\n```code```\n\n期限は 30 日です。必ず守るようにしてください。\n"
+        b = "# 例\n\n```code```\n\n期限は 30 日。\n"
+        self.assertEqual(sc.compare(a, b)[0], [])
+        c = "# 例\n\n```code```\n\n期限を守る。\n"
+        self.assertTrue(any("30" in e for e in sc.compare(a, c)[0]))
+
     def test_list_numbers_are_not_counted_as_values(self):
         a = "# 手順\n\n1. 最初にとても丁寧に準備をします\n2. 次に実行します\n"
         b = "# 手順\n\n- 準備する\n- 実行する\n"
@@ -261,6 +302,30 @@ class CommandLineTest(unittest.TestCase):
             self.assertIn(made[0].name, left)
             self.assertIn(made[-1].name, left)
             self.assertIn(made[-2].name, left)
+
+    def test_bom_is_ignored(self):
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as backups:
+            a = Path(work) / "a.md"; a.write_bytes("\ufeff".encode() + ORIGINAL.encode())
+            b = Path(work) / "b.md"; b.write_text(COMPRESSED, encoding="utf-8")
+            done = self.run_script("check", str(a), str(b), backup_dir=backups)
+            self.assertEqual(done.returncode, 0, done.stdout)
+
+    def test_ok_missing_is_shown(self):
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as backups:
+            a = Path(work) / "a.md"; a.write_text(ORIGINAL, encoding="utf-8")
+            b = Path(work) / "b.md"; b.write_text(COMPRESSED.replace("30 秒", "しばらく"), encoding="utf-8")
+            done = self.run_script("check", str(a), str(b), "--ok-missing", "30", backup_dir=backups)
+            self.assertEqual(done.returncode, 0, done.stdout)
+            self.assertIn("申告して消した数値: 30", done.stdout)
+
+    def test_backup_write_error_is_reported(self):
+        with tempfile.TemporaryDirectory() as work:
+            target = Path(work) / "note.md"; target.write_text(ORIGINAL, encoding="utf-8")
+            blocker = Path(work) / "not-a-folder"; blocker.write_text("x", encoding="utf-8")
+            done = self.run_script("backup", str(target), backup_dir=blocker)
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("控えを書けません", done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
 
     def test_check_rejects_non_utf8(self):
         with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as backups:
