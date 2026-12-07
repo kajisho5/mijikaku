@@ -5,6 +5,10 @@
   python3 shukusho_check.py backup <ファイル>
   python3 shukusho_check.py check <控え> <縮めた後のファイル>
 
+控えは縮めるたびに新しく作る（名前に日時が入る）。残すのは、最初の控え
+（縮める前の本当の元）と、直近の2つ。それより古いものは backup のときに消し、
+消したことを表示する。最初の控えは消さない。
+
 終了コード: 0 合格 / 1 不合格 / 2 対象外または秘密情報の疑い
 
 点検は形（見出し・コード・URL・数値など）が保たれたことだけを確かめる。
@@ -16,6 +20,7 @@ import hashlib
 import os
 import re
 import shutil
+from datetime import datetime
 import sys
 from pathlib import Path
 
@@ -103,10 +108,18 @@ def split_parts(text: str) -> dict:
 
     prose_text = "\n".join(prose)
     numbers: set[str] = set()
+    placed: set[tuple[str, str]] = set()
+    section = ""
     for line in prose:
+        heading = HEADING.match(line)
+        if heading:
+            section = f"{heading.group(1)} {heading.group(2)}"
+            continue
         body = LIST_NUMBER.sub("", line)
         body = URL.sub(" ", INLINE_CODE.sub(" ", body))
-        numbers.update(NUMBER.findall(body))
+        for number in NUMBER.findall(body):
+            numbers.add(number)
+            placed.add((section, number))
 
     return {
         "frontmatter": frontmatter,
@@ -115,6 +128,7 @@ def split_parts(text: str) -> dict:
         "inline": set(INLINE_CODE.findall(prose_text)),
         "urls": set(URL.findall(prose_text)),
         "numbers": numbers,
+        "placed": placed,
         "table_rows": table_rows,
         "negations": len(NEGATION.findall(prose_text)),
     }
@@ -152,6 +166,11 @@ def compare(original: str, compressed: str) -> tuple[list[str], list[str]]:
         new = sorted(b[key] - a[key])
         if new:
             errors.append(f"元にない{label}が増えています: " + "、".join(new[:10]))
+    if not a["numbers"] - b["numbers"]:
+        moved = sorted(a["placed"] - b["placed"])
+        if moved:
+            where = "、".join(f"{n}（{s or '見出しの前'}）" for s, n in moved[:10])
+            errors.append(f"数値が別の見出しの下へ移っています: {where}")
     if a["table_rows"] != b["table_rows"]:
         errors.append(f"表の行数が変わっています（元 {a['table_rows']} 行、後 {b['table_rows']} 行）")
     if len(compressed) >= len(original):
@@ -195,14 +214,47 @@ def cmd_backup(target: str) -> int:
     digest = hashlib.sha256(str(path.parent).encode("utf-8")).hexdigest()[:8]
     folder = backup_dir() / f"{path.parent.name or 'root'}-{digest}"
     folder.mkdir(parents=True, exist_ok=True)
-    dest = folder / f"{path.name}.original"
-    if dest.exists():
-        print(f"中止: 控えがすでにあります。上書きしません: {dest}", file=sys.stderr)
-        return 2
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    dest = folder / f"{path.name}.original-{stamp}"
+    count = 1
+    while dest.exists():
+        count += 1
+        dest = folder / f"{path.name}.original-{stamp}-{count}"
     shutil.copy2(path, dest)
     print(f"控え: {dest}")
     print(f"元の文字数: {len(text)}")
+    for old in prune_backups(folder, path.name):
+        print(f"古い控えを消しました: {old.name}")
     return 0
+
+
+def list_backups(folder: Path, name: str) -> list[Path]:
+    """控えを古い順に返す。前のバージョンの名前（日時なし）は一番古いものとして扱う。"""
+    plain = folder / f"{name}.original"
+    stamped = sorted(folder.glob(f"{glob_escape(name)}.original-*"), key=lambda p: backup_key(p, name))
+    return ([plain] if plain.is_file() else []) + [p for p in stamped if p.is_file()]
+
+
+def backup_key(path: Path, name: str) -> tuple[str, int]:
+    rest = path.name[len(name) + len(".original-"):]
+    parts = rest.split("-")
+    extra = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 1
+    return ("-".join(parts[:2]), extra)
+
+
+def glob_escape(text: str) -> str:
+    return "".join(f"[{c}]" if c in "*?[]" else c for c in text)
+
+
+def prune_backups(folder: Path, name: str, keep_recent: int = 2) -> list[Path]:
+    """最初の控えと直近 keep_recent 個を残し、残りを消す。消したものを返す。"""
+    backups = list_backups(folder, name)
+    if len(backups) <= keep_recent + 1:
+        return []
+    removed = backups[1:-keep_recent]
+    for old in removed:
+        old.unlink()
+    return removed
 
 
 def cmd_check(original: str, compressed: str) -> int:
@@ -221,8 +273,8 @@ def cmd_check(original: str, compressed: str) -> int:
             print(f"不合格: {e}")
         return 1
     saved = len(a) - len(b)
-    print(f"合格: {len(a)} 文字 → {len(b)} 文字（{saved} 文字減、{saved * 100 // len(a)}%）")
-    print("形が保たれたことの確認です。意味が同じことまでは証明しません。")
+    print(f"形の点検：合格。{len(a)} 文字から {len(b)} 文字に（{saved} 文字減、{saved * 100 // len(a)}%）")
+    print("見出し・コード・URL・数値の形と置き場所を確かめただけです。意味が同じことは証明しません。")
     return 0
 
 

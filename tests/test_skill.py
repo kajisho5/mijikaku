@@ -29,6 +29,18 @@ class SkillFileTest(unittest.TestCase):
         self.assertNotIn("<", description)
         self.assertNotIn(">", description)
 
+    def test_description_is_short(self):
+        # 説明文は毎回読み込まれる荷物。短く保ち、呼ばれるきっかけの一言は残す
+        description = re.search(r"(?m)^description: (.+)$", self.front).group(1)
+        self.assertLessEqual(len(description), 120, f"説明文が {len(description)} 字あります")
+        self.assertIn("毎回使う", description)
+
+    def test_ultra_short_example_follows_own_rules(self):
+        block = self.body[self.body.index("同じ完了報告の例"):]
+        block = block[:block.index("\n\n", block.index("極短"))]
+        self.assertNotRegex(block, "→|⇒|➡")
+        self.assertEqual(block.count("直しました"), 2)
+
     def test_body_stays_small(self):
         # 決まり自体が入力を使うので、本体は 3,000 字以内に保つ
         self.assertLessEqual(len(self.body), 3000, f"本文が {len(self.body)} 字あります")

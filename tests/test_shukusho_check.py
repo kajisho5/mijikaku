@@ -83,6 +83,18 @@ class CompareTest(unittest.TestCase):
         _, warnings = sc.compare(ORIGINAL, changed)
         self.assertTrue(any("否定" in w for w in warnings), warnings)
 
+    def test_number_moved_to_another_section_fails(self):
+        a = "# 開店\n\n釣り銭は 30 枚まで数える。\n\n# 閉店\n\n売上は 2 回確かめる。\n"
+        b = "# 開店\n\n釣り銭を数える。\n\n# 閉店\n\n売上は 2 回、30 枚まで確かめる。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertTrue(any("別の見出し" in e for e in errors), errors)
+
+    def test_number_in_same_section_passes(self):
+        a = "# 開店\n\n釣り銭は、必ず 30 枚まで数えるようにしてください。\n"
+        b = "# 開店\n\n釣り銭は 30 枚まで数える。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertEqual(errors, [])
+
     def test_list_numbers_are_not_counted_as_values(self):
         a = "# 手順\n\n1. 最初にとても丁寧に準備をします\n2. 次に実行します\n"
         b = "# 手順\n\n- 準備する\n- 実行する\n"
@@ -114,6 +126,41 @@ class RefuseTest(unittest.TestCase):
         self.assertIsNone(sc.refuse_reason(Path("TODO"), "やること"))
 
 
+class BackupGenerationTest(unittest.TestCase):
+    def test_keeps_first_and_two_recent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "CLAUDE.md.original").write_text("前のバージョンで作った控え", encoding="utf-8")
+            names = ["20261207-100000", "20261207-110000", "20261207-120000", "20261207-120000-2"]
+            for name in names:
+                (folder / f"CLAUDE.md.original-{name}").write_text(name, encoding="utf-8")
+            (folder / "OTHER.md.original-20261207-090000").write_text("別のファイル", encoding="utf-8")
+            removed = sc.prune_backups(folder, "CLAUDE.md")
+            self.assertEqual(sorted(p.name for p in removed),
+                             ["CLAUDE.md.original-20261207-100000", "CLAUDE.md.original-20261207-110000"])
+            left = sorted(p.name for p in folder.iterdir())
+            self.assertEqual(left, ["CLAUDE.md.original", "CLAUDE.md.original-20261207-120000",
+                                    "CLAUDE.md.original-20261207-120000-2", "OTHER.md.original-20261207-090000"])
+
+    def test_first_stamped_backup_is_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            for i in range(5):
+                (folder / f"memo.md.original-20261207-1{i}0000").write_text(str(i), encoding="utf-8")
+            sc.prune_backups(folder, "memo.md")
+            left = sorted(p.name for p in folder.iterdir())
+            self.assertEqual(left, ["memo.md.original-20261207-100000", "memo.md.original-20261207-130000",
+                                    "memo.md.original-20261207-140000"])
+
+    def test_few_backups_are_untouched(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            for i in range(3):
+                (folder / f"memo.md.original-20261207-1{i}0000").write_text(str(i), encoding="utf-8")
+            self.assertEqual(sc.prune_backups(folder, "memo.md"), [])
+            self.assertEqual(len(list(folder.iterdir())), 3)
+
+
 class CommandLineTest(unittest.TestCase):
     def run_script(self, *args, backup_dir):
         env = dict(os.environ, MIJIKAKU_BACKUP_DIR=str(backup_dir))
@@ -125,19 +172,19 @@ class CommandLineTest(unittest.TestCase):
             target.write_text(ORIGINAL, encoding="utf-8")
             done = self.run_script("backup", str(target), backup_dir=backups)
             self.assertEqual(done.returncode, 0, done.stderr)
-            copies = list(Path(backups).rglob("CLAUDE.md.original"))
+            copies = list(Path(backups).rglob("CLAUDE.md.original-*"))
             self.assertEqual(len(copies), 1)
             self.assertEqual(copies[0].read_text(encoding="utf-8"), ORIGINAL)
             self.assertNotIn(Path(work), copies[0].parents)
 
             again = self.run_script("backup", str(target), backup_dir=backups)
-            self.assertEqual(again.returncode, 2)
-            self.assertIn("上書きしません", again.stderr)
+            self.assertEqual(again.returncode, 0, again.stderr)
+            self.assertEqual(len(list(Path(backups).rglob("CLAUDE.md.original-*"))), 2)
 
             target.write_text(COMPRESSED, encoding="utf-8")
             ok = self.run_script("check", str(copies[0]), str(target), backup_dir=backups)
             self.assertEqual(ok.returncode, 0, ok.stdout)
-            self.assertIn("合格", ok.stdout)
+            self.assertIn("形の点検：合格", ok.stdout)
 
             target.write_text(COMPRESSED.replace("30 秒", "しばらく"), encoding="utf-8")
             bad = self.run_script("check", str(copies[0]), str(target), backup_dir=backups)

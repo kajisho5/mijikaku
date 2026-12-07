@@ -83,22 +83,30 @@ def text_path(text: str, key: str, size: float, x: float, y: float, tracking: fl
     return " ".join(p for p in parts if p), cursor - tracking
 
 
+NO_LINE_START = "、。）」ーァィゥェォッャュョぁぃぅぇぉっゃゅょ"
+
+
 def wrap(text: str, key: str, size: float, width: float) -> list[str]:
-    """幅に収まるように行を分ける。英数字のまとまりは割らない。句読点を行頭に置かない。"""
+    """幅に収まるように行を分ける。英数字のまとまりは割らない。
+    行頭に置けない文字（句読点・小さい仮名・長音）があふれたら、前の1字ごと次の行へ送る。
+    """
     tokens = re.findall(r"[A-Za-z0-9.\-/_:%]+|.", text)
-    lines, line, w = [], "", 0.0
+    lines: list[list[str]] = [[]]
+    widths = [0.0]
     for tok in tokens:
         a = sum(advance(ch, key, size) for ch in tok)
-        if line and w + a > width and tok not in "、。）」ーァィゥェォッャュョぁぃぅぇぉっゃゅょ":
-            lines.append(line.rstrip())
-            line, w = "", 0.0
+        if lines[-1] and widths[-1] + a > width:
             if tok == " ":
+                lines.append([]); widths.append(0.0)
                 continue
-        line += tok
-        w += a
-    if line:
-        lines.append(line.rstrip())
-    return lines
+            carry: list[str] = []
+            if tok in NO_LINE_START and len(lines[-1]) > 1:
+                carry = [lines[-1].pop()]
+                widths[-1] -= sum(advance(ch, key, size) for ch in carry[0])
+            lines.append(carry); widths.append(sum(advance(ch, key, size) for c in carry for ch in c))
+        lines[-1].append(tok)
+        widths[-1] += a
+    return ["".join(line).rstrip() for line in lines if line]
 
 
 def svg(w: float, h: float, body: str) -> str:
