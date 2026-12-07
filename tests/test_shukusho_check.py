@@ -318,6 +318,23 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout)
             self.assertIn("申告して消した数値: 30", done.stdout)
 
+    def test_ok_missing_before_files_and_empty_value(self):
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as backups:
+            a = Path(work) / "a.md"; a.write_text(ORIGINAL, encoding="utf-8")
+            b = Path(work) / "b.md"; b.write_text(COMPRESSED.replace("30 秒", "しばらく"), encoding="utf-8")
+            done = self.run_script("check", "--ok-missing", "30", str(a), str(b), backup_dir=backups)
+            self.assertEqual(done.returncode, 0, done.stdout)
+            empty = self.run_script("check", str(a), str(b), "--ok-missing", "", backup_dir=backups)
+            self.assertEqual(empty.returncode, 2)
+            self.assertIn("数値がありません", empty.stderr)
+
+    def test_unknown_arguments_show_usage(self):
+        with tempfile.TemporaryDirectory() as backups:
+            done = self.run_script("check", "only-one", backup_dir=backups)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("使い方", done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
     def test_backup_write_error_is_reported(self):
         with tempfile.TemporaryDirectory() as work:
             target = Path(work) / "note.md"; target.write_text(ORIGINAL, encoding="utf-8")

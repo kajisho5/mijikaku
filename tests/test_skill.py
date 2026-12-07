@@ -5,6 +5,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SKILL_DIR = ROOT / "skills" / "mijikaku"
 SKILL = SKILL_DIR / "SKILL.md"
+# 大きさの上限（文字数）。バージョン 0.6.1 の実測：本文 約2,090字、全体 約29,600字
+BODY_LIMIT = 2150
+PACKAGE_LIMIT = 29700
 FORBIDDEN = chr(0x7248)  # 「バージョン」と書く決まりの字
 
 
@@ -49,8 +52,16 @@ class SkillFileTest(unittest.TestCase):
         self.assertEqual(block.count("直しました"), 2)
 
     def test_body_stays_small(self):
-        # 決まり自体が入力を使うので、本体は 3,000 字以内に保つ
-        self.assertLessEqual(len(self.body), 3000, f"本文が {len(self.body)} 字あります")
+        # 決まり自体が毎回の入力を使う。上限を上げるときは、理由を docs/keii.md に書く
+        self.assertLessEqual(len(self.body), BODY_LIMIT, f"本文が {len(self.body)} 字あります（上限 {BODY_LIMIT}）")
+
+    def test_package_stays_small(self):
+        # 直すたびに増えるのを止める。増やすなら同じだけ削るか、理由を docs/keii.md に書いて上限を上げる
+        sizes = {str(f.relative_to(SKILL_DIR)): len(f.read_text(encoding="utf-8"))
+                 for f in sorted(SKILL_DIR.rglob("*")) if f.is_file() and "__pycache__" not in f.parts}
+        total = sum(sizes.values())
+        detail = "、".join(f"{name} {n}" for name, n in sizes.items())
+        self.assertLessEqual(total, PACKAGE_LIMIT, f"スキル全体が {total} 字あります（上限 {PACKAGE_LIMIT}）: {detail}")
 
     def test_linked_files_exist(self):
         links = re.findall(r"\]\(([^)]+\.md)\)", self.body)

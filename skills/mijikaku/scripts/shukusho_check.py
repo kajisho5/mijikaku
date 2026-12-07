@@ -8,12 +8,9 @@
   --ok-missing  わざと消した数値をカンマ区切りで申告する（例の番号をまとめたときなど）。
                 申告した数値は、消えても移っても不合格にしない。結果に必ず表示する。
 
-控えは、縮める作業を始めるときに1つだけ作る（名前に日時が入る）。
-その回の点検はいつもこの控えと比べ、戻すときもこの控えから戻す。
-残すのは、最初の控え（初めて縮める前の元）と、直近の2つ。それより古いものは
-backup のときに消し、消したことを表示する。最初の控えと、今作った控えは消さない。
-名前の形（.original か .original-日時）で控えを見分ける。中身や作った経緯は見ないので、
-控えのフォルダに手でファイルを置かないこと。backup のたびに最初の控えを表示する。
+控えは作業の始めに1つだけ作り、点検も戻すのもその控えで行う。
+残すのは最初の控えと直近の2つ。古いものは backup のときに消して表示する。
+控えは名前の形だけで見分けるので、控えのフォルダに手でファイルを置かないこと。
 
 終了コード: 0 合格 / 1 不合格 / 2 対象外または秘密情報の疑い
 
@@ -22,6 +19,7 @@ backup のときに消し、消したことを表示する。最初の控えと�
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import os
 import re
@@ -158,8 +156,7 @@ def compare(original: str, compressed: str, ok_missing: set[str] | None = None) 
     ok_missing = ok_missing or set()
     a = split_parts(original)
     b = split_parts(compressed)
-    for key in ("numbers",):
-        a[key] = a[key] - ok_missing
+    a["numbers"] = a["numbers"] - ok_missing
     a["placed"] = {(s, n) for s, n in a["placed"] if n not in ok_missing}
 
     if a["unclosed"]:
@@ -287,12 +284,15 @@ def backup_key(path: Path, name: str) -> tuple[str, int]:
     return (match.group(1), int(match.group(2) or 1))
 
 
-def prune_backups(folder: Path, name: str, keep_recent: int = 2, protect: Path | None = None) -> list[Path]:
-    """最初の控えと直近 keep_recent 個を残し、残りを消す。protect は必ず残す。消したものを返す。"""
+KEEP_RECENT = 2
+
+
+def prune_backups(folder: Path, name: str, protect: Path | None = None) -> list[Path]:
+    """最初の控えと直近 KEEP_RECENT 個を残し、残りを消す。protect は必ず残す。消したものを返す。"""
     backups = list_backups(folder, name)
-    if len(backups) <= keep_recent + 1:
+    if len(backups) <= KEEP_RECENT + 1:
         return []
-    removed = [p for p in backups[1:-keep_recent] if protect is None or p.resolve() != protect.resolve()]
+    removed = [p for p in backups[1:-KEEP_RECENT] if protect is None or p.resolve() != protect.resolve()]
     for old in removed:
         old.unlink()
     return removed
@@ -321,23 +321,40 @@ def cmd_check(original: str, compressed: str, ok_missing: set[str] | None = None
         return 1
     saved = len(a) - len(b)
     print(f"形の点検：合格。{len(a)} 文字から {len(b)} 文字に（{saved} 文字減、{saved * 100 // len(a)}%）")
-    print("見出し・コード・URL・数値の形と置き場所を確かめただけです。意味が同じことは証明しません。")
+    print("意味が同じかは確かめていません。")
     return 0
 
 
+class QuietParser(argparse.ArgumentParser):
+    def error(self, message):  # 英語の使い方は出さず、呼び出し側が日本語の使い方を出す
+        raise ValueError(message)
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) == 3 and argv[1] == "backup":
-        return cmd_backup(argv[2])
-    if len(argv) == 4 and argv[1] == "check":
-        return cmd_check(argv[2], argv[3])
-    if len(argv) == 6 and argv[1] == "check" and argv[4] == "--ok-missing":
-        allowed = {v.strip() for v in argv[5].split(",") if v.strip()}
+    parser = QuietParser(add_help=False)
+    sub = parser.add_subparsers(dest="command")
+    backup = sub.add_parser("backup", add_help=False)
+    backup.add_argument("file")
+    check = sub.add_parser("check", add_help=False)
+    check.add_argument("original")
+    check.add_argument("compressed")
+    check.add_argument("--ok-missing")
+    try:
+        args = parser.parse_args(argv[1:])
+    except ValueError:
+        args = None
+    if args is None or args.command is None:
+        print(__doc__, file=sys.stderr)
+        return 2
+    if args.command == "backup":
+        return cmd_backup(args.file)
+    allowed = None
+    if args.ok_missing is not None:
+        allowed = {v.strip() for v in args.ok_missing.split(",") if v.strip()}
         if not allowed:
             print("--ok-missing に数値がありません", file=sys.stderr)
             return 2
-        return cmd_check(argv[2], argv[3], allowed)
-    print(__doc__, file=sys.stderr)
-    return 2
+    return cmd_check(args.original, args.compressed, allowed)
 
 
 if __name__ == "__main__":
