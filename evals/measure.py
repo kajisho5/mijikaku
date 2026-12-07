@@ -65,7 +65,7 @@ def build_report(data: dict) -> str:
         f"モデル: {meta.get('model')} / {meta.get('cli_version')} / {meta.get('generated_at')}",
         f"質問数: {meta.get('n_prompts')}、1問につき {meta.get('runs_per_cell', 1)} 回",
         "",
-        "## 答えの文字数（空白を除く）　札: 比較実験",
+        f"## 答えの文字数（空白を除く）　札: {common.evidence_label(data)}",
         "",
         "| 条件 | 中央値 | 平均 | 最小 | 最大 | ばらつき |",
         "|---|---:|---:|---:|---:|---:|",
