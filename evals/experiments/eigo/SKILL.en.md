@@ -1,6 +1,6 @@
 ---
 name: mijikaku
-description: 実験用。決まりを英語で書き、例だけ日本語にした版。
+description: 実験用。決まりを英語で書き、例だけ日本語にしたもの。
 ---
 
 # mijikaku
