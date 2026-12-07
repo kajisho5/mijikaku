@@ -43,11 +43,6 @@ REASON_NO_FRONTMATTER = "数えられません（先頭に --- の設定欄が�
 REASON_NO_FIELDS = "数えられません（name も description もない）"
 
 
-def read_text(path: Path) -> str | None:
-    """読めなければ None。理由は read_reason で分かる。"""
-    return read_with_reason(path)[0]
-
-
 def read_with_reason(path: Path) -> tuple[str | None, str | None]:
     try:
         return path.read_text(encoding="utf-8-sig"), None  # 先頭の BOM は読み飛ばす
@@ -188,21 +183,23 @@ def build_report(items: list[dict]) -> str:
         lines.append(f"数えられなかったもの: {sum(skipped.values())} 件（{detail}）。合計に入っていません。")
     for note in notes:
         lines.append(f"対象外の場所（スキル置き場の2階層より下）に SKILL.md が {note['count']} 件ありました。数えていません。")
-    lines += [
-        "文字数はトークン数ではありません。大小の比べ合いに使ってください。",
-        "つないだ道具（MCP）と、プラグインが持ち込むスキルは含みません。",
-    ]
+    lines.append("文字数です（トークン数ではない）。MCP とプラグインのスキルは含みません。")
     return "\n".join(lines)
 
 
+class QuietParser(argparse.ArgumentParser):
+    def error(self, message):  # 英語の使い方は出さず、呼び出し側が日本語の使い方を出す
+        raise ValueError(message)
+
+
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(add_help=False)
+    parser = QuietParser(add_help=False)
     parser.add_argument("project", nargs="?")
     parser.add_argument("--extra-dir", action="append", default=[])
     parser.add_argument("-h", "--help", action="store_true")
     try:
         args = parser.parse_args(argv[1:])
-    except SystemExit:
+    except ValueError:
         print(__doc__, file=sys.stderr)
         return 2
     if args.help:

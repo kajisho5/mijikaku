@@ -71,7 +71,7 @@ class ScanTest(unittest.TestCase):
         self.assertIn("合計: 477 文字（5 件）", report)
         self.assertIn(ns.REASON_NO_FRONTMATTER, report)
         self.assertIn("数えられなかったもの: 1 件", report)
-        self.assertIn("トークン数ではありません", report)
+        self.assertIn("トークン数ではない", report)
 
     def test_empty(self):
         empty = Path(self.tmp.name) / "empty"
