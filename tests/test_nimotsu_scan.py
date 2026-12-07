@@ -1,0 +1,80 @@
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "skills" / "mijikaku" / "scripts" / "nimotsu_scan.py"
+sys.path.insert(0, str(SCRIPT.parent))
+import nimotsu_scan as ns  # noqa: E402
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+class SkillListingTest(unittest.TestCase):
+    def test_single_line(self):
+        text = "---\nname: sample\ndescription: 見本の説明\n---\n本文は数えない"
+        self.assertEqual(ns.skill_listing(text), ("sample", "見本の説明"))
+
+    def test_folded_description(self):
+        text = "---\nname: sample\ndescription: >\n  一行目\n  二行目\nlicense: MIT\n---\n"
+        self.assertEqual(ns.skill_listing(text), ("sample", "一行目 二行目"))
+
+    def test_no_frontmatter(self):
+        self.assertIsNone(ns.skill_listing("# ただの文章"))
+        self.assertIsNone(ns.skill_listing("---\nlicense: MIT\n---\n"))
+
+
+class ScanTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.user = Path(self.tmp.name) / "home" / ".claude"
+        self.project = Path(self.tmp.name) / "project"
+        write(self.user / "CLAUDE.md", "あ" * 300)
+        write(self.project / "CLAUDE.md", "い" * 50)
+        write(self.project / "AGENTS.md", "う" * 20)
+        write(self.user / "skills" / "big" / "SKILL.md", "---\nname: big\ndescription: " + "え" * 97 + "\n---\n" + "本文" * 500)
+        write(self.project / ".claude" / "skills" / "small" / "SKILL.md", "---\nname: small\ndescription: 短い\n---\n")
+        write(self.user / "skills" / "broken" / "SKILL.md", "設定欄がない")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_items_sorted_by_size(self):
+        items = ns.scan(self.user, self.project)
+        self.assertEqual(
+            [(i["name"].split("/")[-1], i["chars"]) for i in items],
+            [("CLAUDE.md", 300), ("big", 100), ("CLAUDE.md", 50), ("AGENTS.md", 20), ("small", 7), ("broken", None)],
+        )
+        self.assertEqual(items[1]["kind"], "スキルの説明文")
+        self.assertEqual(items[2]["where"], "プロジェクト用")
+
+    def test_report(self):
+        report = ns.build_report(ns.scan(self.user, self.project))
+        self.assertIn("合計: 477 文字（5 件）", report)
+        self.assertIn("読めません", report)
+        self.assertIn("トークン数ではありません", report)
+
+    def test_empty(self):
+        empty = Path(self.tmp.name) / "empty"
+        empty.mkdir()
+        self.assertIn("見つかりませんでした", ns.build_report(ns.scan(empty, empty)))
+
+    def test_command_line_reads_only(self):
+        before = sorted(str(p) for p in Path(self.tmp.name).rglob("*"))
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=str(self.user))
+        done = subprocess.run([sys.executable, str(SCRIPT), str(self.project)], capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("| big | スキルの説明文 | 利用者用 | 100 |", done.stdout)
+        self.assertEqual(before, sorted(str(p) for p in Path(self.tmp.name).rglob("*")))
+        missing = subprocess.run([sys.executable, str(SCRIPT), str(self.project / "nai")], capture_output=True, text=True, env=env)
+        self.assertEqual(missing.returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

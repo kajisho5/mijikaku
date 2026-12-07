@@ -16,6 +16,8 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(names, [
             "mijikaku/SKILL.md",
             "mijikaku/kikinaoshi.md",
+            "mijikaku/nimotsu.md",
+            "mijikaku/scripts/nimotsu_scan.py",
             "mijikaku/scripts/shukusho_check.py",
             "mijikaku/shukusho.md",
             "mijikaku/yomu.md",
