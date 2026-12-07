@@ -29,6 +29,14 @@ class SkillListingTest(unittest.TestCase):
         self.assertEqual(ns.skill_listing("# ただの文章"), ns.REASON_NO_FRONTMATTER)
         self.assertEqual(ns.skill_listing("---\nlicense: MIT\n---\n"), ns.REASON_NO_FIELDS)
 
+    def test_quotes_escapes_and_comments(self):
+        self.assertEqual(ns.skill_listing('---\nname: "a|b"\ndescription: "say \\"hi\\""\n---\n'), ("a|b", 'say "hi"'))
+        self.assertEqual(ns.skill_listing("---\nname: x\ndescription: 本文 # メモ\n---\n"), ("x", "本文"))
+        self.assertEqual(ns.skill_listing('---\nname: x\ndescription: "一行目\n  二行目"\n---\n'), ("x", "一行目 二行目"))
+
+    def test_unclosed_frontmatter_is_not_counted(self):
+        self.assertEqual(ns.skill_listing("---\nname: x\n\n本文\n  name: 偽\n"), ns.REASON_NO_FRONTMATTER)
+
     def test_block_description_with_blank_line(self):
         text = "---\nname: sample\ndescription: >\n  一段落目\n\n  二段落目\nlicense: MIT\n---\n"
         self.assertEqual(ns.skill_listing(text), ("sample", "一段落目 二段落目"))
@@ -110,6 +118,20 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("| one | スキルの説明文 | 追加 | 5 |", done.stdout)
         self.assertIn("飛ばします", done.stdout)
+
+    def test_name_fallback_pipe_and_deep_files(self):
+        write(self.user / "skills" / "noname" / "SKILL.md", "---\ndescription: 名前なし\n---\n")
+        write(self.user / "skills" / "pipe" / "SKILL.md", "---\nname: a|b\ndescription: x\n---\n")
+        write(self.user / "skills" / "bundle" / "inner" / "SKILL.md", "---\nname: inner\ndescription: 深い\n---\n")
+        (self.user / "skills" / "dir" / "SKILL.md").mkdir(parents=True)
+        items = ns.scan(self.user, self.project)
+        named = {i["name"]: i for i in items if i.get("kind") != "note"}
+        self.assertEqual(named["noname"]["chars"], len("noname") + len("名前なし"))
+        self.assertEqual(named["dir"]["reason"], ns.REASON_NOT_FILE)
+        report = ns.build_report(items)
+        self.assertIn("a\\|b", report)
+        self.assertIn("SKILL.md が 1 件ありました", report)
+        self.assertNotIn("| inner |", report)
 
     def test_warns_when_claude_code_folder_is_missing(self):
         env = dict(os.environ, CLAUDE_CONFIG_DIR=str(Path(self.tmp.name) / "nai"))
