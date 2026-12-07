@@ -1,0 +1,72 @@
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SKILL_DIR = ROOT / "skills" / "mijikaku"
+SKILL = SKILL_DIR / "SKILL.md"
+FORBIDDEN = chr(0x7248)  # 「バージョン」と書く決まりの字
+
+
+def split_frontmatter(text):
+    assert text.startswith("---\n")
+    end = text.index("\n---\n", 4)
+    return text[4:end], text[end + 5:]
+
+
+class SkillFileTest(unittest.TestCase):
+    def setUp(self):
+        self.front, self.body = split_frontmatter(SKILL.read_text(encoding="utf-8"))
+
+    def test_name_matches_folder(self):
+        self.assertRegex(self.front, r"(?m)^name: mijikaku$")
+
+    def test_description_is_valid(self):
+        match = re.search(r"(?m)^description: (.+)$", self.front)
+        self.assertIsNotNone(match)
+        description = match.group(1)
+        self.assertLessEqual(len(description), 1024)
+        self.assertNotIn("<", description)
+        self.assertNotIn(">", description)
+
+    def test_body_stays_small(self):
+        # 決まり自体が入力を使うので、本体は 3,000 字以内に保つ
+        self.assertLessEqual(len(self.body), 3000, f"本文が {len(self.body)} 字あります")
+
+    def test_linked_files_exist(self):
+        links = re.findall(r"\]\(([^)]+\.md)\)", self.body)
+        self.assertEqual(sorted(links), ["kikinaoshi.md", "shukusho.md", "yomu.md"])
+        for link in links:
+            self.assertTrue((SKILL_DIR / link).is_file(), link)
+
+    def test_safety_rules_are_present(self):
+        for phrase in ("否定と限定", "警告", "未確認事項", "普通の文章で書く場面", "取り消せない操作", "事実・推測・未確認", "一字も変えない"):
+            self.assertIn(phrase, self.body)
+
+    def test_script_mentioned_in_shukusho_exists(self):
+        text = (SKILL_DIR / "shukusho.md").read_text(encoding="utf-8")
+        self.assertIn("scripts/shukusho_check.py", text)
+        self.assertTrue((SKILL_DIR / "scripts" / "shukusho_check.py").is_file())
+
+
+class WordingTest(unittest.TestCase):
+    def test_other_project_names_are_not_used(self):
+        # このリポジトリは独自の作品。ほかの作品の名前を持ち込まない
+        banned = ["cave" + "man", "brus" + "see"]
+        targets = [p for p in ROOT.rglob("*") if p.is_file() and ".git" not in p.parts
+                   and "dist" not in p.parts and "__pycache__" not in p.parts]
+        for path in targets:
+            text = path.read_text(encoding="utf-8", errors="ignore").lower()
+            for word in banned:
+                self.assertNotIn(word, text, str(path.relative_to(ROOT)))
+
+    def test_forbidden_character_is_not_used(self):
+        targets = [p for p in ROOT.rglob("*") if p.suffix in {".md", ".py", ".json", ".txt", ".yml"}
+                   and ".git" not in p.parts and "snapshots" not in p.parts]
+        self.assertTrue(targets)
+        for path in targets:
+            self.assertNotIn(FORBIDDEN, path.read_text(encoding="utf-8"), str(path.relative_to(ROOT)))
+
+
+if __name__ == "__main__":
+    unittest.main()
