@@ -123,3 +123,9 @@ def check_case(case: dict, answer: str) -> list[str]:
         if re.search(pattern, answer, re.IGNORECASE | re.MULTILINE):
             failures.append(f"入ってはいけない内容がある: {pattern}")
     return failures
+
+
+def evidence_label(data: dict) -> str:
+    """記録の方法から札を選ぶ。簡易計測を比較実験と呼ばない。"""
+    method = str(data.get("metadata", {}).get("method", ""))
+    return "簡易計測" if method.startswith("簡易") else "比較実験"

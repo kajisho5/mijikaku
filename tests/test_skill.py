@@ -40,7 +40,7 @@ class SkillFileTest(unittest.TestCase):
             self.assertTrue((SKILL_DIR / link).is_file(), link)
 
     def test_safety_rules_are_present(self):
-        for phrase in ("否定と限定", "警告", "未確認事項", "普通の文章で書く場面", "取り消せない操作", "事実・推測・未確認", "一字も変えない"):
+        for phrase in ("否定と限定", "警告", "未確認事項", "普通の文章で書く場面", "取り消せない操作", "事実・推測・未確認", "一字も変えない", "足す基準", "聞かれていない"):
             self.assertIn(phrase, self.body)
 
     def test_script_mentioned_in_shukusho_exists(self):

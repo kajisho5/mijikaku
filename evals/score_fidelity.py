@@ -38,8 +38,8 @@ def score(data: dict, cases: list[dict]) -> dict:
     return result
 
 
-def build_report(result: dict) -> str:
-    lines = ["## 中身の検査　札: 比較実験", "", "| 条件 | 合格 |", "|---|---:|"]
+def build_report(result: dict, label: str = "比較実験") -> str:
+    lines = [f"## 中身の検査　札: {label}", "", "| 条件 | 合格 |", "|---|---:|"]
     for arm in common.ARMS:
         r = result[arm]
         lines.append(f"| {common.ARM_LABELS[arm]} | {r['passed']} / {r['total']} |")
@@ -68,7 +68,7 @@ def main(argv: list[str]) -> int:
     except common.SnapshotError as exc:
         print(f"記録が不完全です: {exc}", file=sys.stderr)
         return 1
-    print(build_report(score(data, cases)))
+    print(build_report(score(data, cases), common.evidence_label(data)))
     return 0
 
 

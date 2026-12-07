@@ -105,6 +105,24 @@ class SnapshotContractTest(unittest.TestCase):
                 common.validate_snapshot(data, prompts)
 
 
+class LabelTest(unittest.TestCase):
+    def test_simple_runs_are_not_called_experiments(self):
+        self.assertEqual(common.evidence_label({"metadata": {"method": "簡易: まとめて答えた"}}), "簡易計測")
+        self.assertEqual(common.evidence_label({"metadata": {}}), "比較実験")
+
+    def test_committed_snapshots_are_valid_and_labelled(self):
+        snaps = ROOT / "evals" / "snapshots"
+        pairs = [(snaps / "results.json", common.load_length_prompts()),
+                 (snaps / "fidelity.json", [c["prompt"] for c in common.load_fidelity_cases()]),
+                 (snaps / "0.2.0" / "results.json", common.load_length_prompts()),
+                 (snaps / "0.2.0" / "fidelity.json", [c["prompt"] for c in common.load_fidelity_cases()])]
+        for path, prompts in pairs:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            common.validate_snapshot(data, prompts)
+            self.assertEqual(common.evidence_label(data), "簡易計測", str(path))
+            self.assertIn("簡易計測", measure.build_report(data) if "results" in path.name else "簡易計測")
+
+
 class MeasureTest(unittest.TestCase):
     def test_reading_time_and_sentences(self):
         text = "はい、できます。" + "あ" * 50 + "。"

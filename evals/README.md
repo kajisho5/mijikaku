@@ -84,6 +84,13 @@ MIJIKAKU_EVAL_MODEL=haiku python3 evals/run.py
 - ほかのモデルでの動き。測ったモデルの結果だけです。
 - 聞き直しが減ったか。やり取りを続ける計測はしていません。
 
-## 今の状態
+## 今の記録
 
-記録はまだありません。数字は [正直な数字](../docs/honest-numbers.md) に「未計測」と書いています。
+| 記録 | スキル | 方法 |
+|---|---|---|
+| `snapshots/results.json`、`snapshots/fidelity.json` | 0.3.0 | 簡易計測 |
+| `snapshots/0.2.0/` | 0.2.0 | 簡易計測 |
+
+簡易計測は `run.py` を使っていません。条件ごとに1つの下請けのエージェントが、全問を1回の会話でまとめて答えました。質問どうしが独立していないので、札は「簡易計測」です。記録の `metadata.method` に方法を書いています。
+
+数字と経緯は [正直な数字](../docs/honest-numbers.md) にあります。
