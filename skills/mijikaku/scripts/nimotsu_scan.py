@@ -33,20 +33,26 @@ INSTRUCTION_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 FIELD = re.compile(r"^(name|description):\s*(.*)$")
 
 
+REASON_UNREADABLE = "読めません（UTF-8 ではない）"
+REASON_NO_FRONTMATTER = "数えられません（先頭に --- の設定欄がない）"
+REASON_NO_FIELDS = "数えられません（name も description もない）"
+
+
 def read_text(path: Path) -> str | None:
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8-sig")  # 先頭の BOM は読み飛ばす
     except (OSError, UnicodeDecodeError):
         return None
 
 
-def skill_listing(text: str) -> tuple[str, str] | None:
-    """SKILL.md の先頭の設定欄から、名前と説明文を取り出す。"""
+def skill_listing(text: str) -> tuple[str, str] | str:
+    """SKILL.md の先頭の設定欄から、(名前, 説明文) を取り出す。取り出せないときは理由を返す。"""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
-        return None
+        return REASON_NO_FRONTMATTER
     fields: dict[str, str] = {}
     current: str | None = None
+    block = False
     for line in lines[1:]:
         if line.strip() == "---":
             break
@@ -54,18 +60,22 @@ def skill_listing(text: str) -> tuple[str, str] | None:
         if match:
             current = match.group(1)
             value = match.group(2).strip()
-            fields[current] = "" if value in {">", "|", ">-", "|-"} else value.strip("\"'")
+            block = value in {">", "|", ">-", "|-", ">+", "|+"}
+            fields[current] = "" if block else value.strip("\"'")
         elif current and line.startswith((" ", "\t")):
             fields[current] = (fields[current] + " " + line.strip()).strip()
+        elif current and block and not line.strip():
+            continue  # ブロック記法の中の空行は段落の区切り。読み続ける
         else:
             current = None
+            block = False
     if "name" not in fields and "description" not in fields:
-        return None
+        return REASON_NO_FIELDS
     return fields.get("name", ""), fields.get("description", "")
 
 
 def scan(user_dir: Path, project_dir: Path, extra_dirs: list[Path] | None = None) -> list[dict]:
-    """荷物の一覧を返す。大きい順。"""
+    """荷物の一覧を返す。大きい順。数えられなかったものは reason を持つ。"""
     items: list[dict] = []
     seen: set[Path] = set()
 
@@ -75,31 +85,31 @@ def scan(user_dir: Path, project_dir: Path, extra_dirs: list[Path] | None = None
             return
         seen.add(resolved)
         text = read_text(path)
-        if text is None:
-            items.append({"kind": "指示ファイル", "where": where, "name": str(path), "chars": None})
-        else:
-            items.append({"kind": "指示ファイル", "where": where, "name": str(path), "chars": len(text)})
+        items.append({"kind": "指示ファイル", "where": where, "name": str(path),
+                      "chars": None if text is None else len(text),
+                      "reason": REASON_UNREADABLE if text is None else None})
+
+    def add_skill_file(skill_file: Path, where: str) -> None:
+        resolved = skill_file.resolve()
+        if resolved in seen:
+            return
+        seen.add(resolved)
+        text = read_text(skill_file)
+        listing = REASON_UNREADABLE if text is None else skill_listing(text)
+        if isinstance(listing, str):
+            items.append({"kind": "スキルの説明文", "where": where, "name": skill_file.parent.name, "chars": None, "reason": listing})
+            return
+        name, description = listing
+        items.append({"kind": "スキルの説明文", "where": where, "name": name or skill_file.parent.name,
+                      "chars": len(name) + len(description), "reason": None})
 
     def add_skills(folder: Path, where: str) -> None:
         if not folder.is_dir():
             return
+        if (folder / "SKILL.md").is_file():
+            add_skill_file(folder / "SKILL.md", where)  # スキルのフォルダそのものを渡された
         for skill_file in sorted(folder.glob("*/SKILL.md")):
-            resolved = skill_file.resolve()
-            if resolved in seen:
-                continue
-            seen.add(resolved)
-            text = read_text(skill_file)
-            listing = skill_listing(text) if text is not None else None
-            if listing is None:
-                items.append({"kind": "スキルの説明文", "where": where, "name": skill_file.parent.name, "chars": None})
-                continue
-            name, description = listing
-            items.append({
-                "kind": "スキルの説明文",
-                "where": where,
-                "name": name or skill_file.parent.name,
-                "chars": len(name) + len(description),
-            })
+            add_skill_file(skill_file, where)
 
     for name in INSTRUCTION_NAMES:
         add_instruction(user_dir / name, "利用者用")
@@ -121,12 +131,18 @@ def build_report(items: list[dict]) -> str:
         return "調べた場所に、指示ファイルもスキルも見つかりませんでした。"
     lines = ["| 荷物 | 種類 | 場所 | 文字数 |", "|---|---|---|---:|"]
     for item in items:
-        size = "読めません" if item["chars"] is None else f"{item['chars']:,}"
+        size = item["reason"] if item["chars"] is None else f"{item['chars']:,}"
         lines.append(f"| {item['name']} | {item['kind']} | {item['where']} | {size} |")
     measured = [item["chars"] for item in items if item["chars"] is not None]
+    skipped: dict[str, int] = {}
+    for item in items:
+        if item["chars"] is None:
+            skipped[item["reason"]] = skipped.get(item["reason"], 0) + 1
+    lines += ["", f"合計: {sum(measured):,} 文字（{len(measured)} 件）"]
+    if skipped:
+        detail = "、".join(f"{reason} {count}件" for reason, count in skipped.items())
+        lines.append(f"数えられなかったもの: {sum(skipped.values())} 件（{detail}）。合計に入っていません。")
     lines += [
-        "",
-        f"合計: {sum(measured):,} 文字（{len(measured)} 件）",
         "文字数はトークン数ではありません。大小の比べ合いに使ってください。",
         "つないだ道具（MCP）と、プラグインが持ち込むスキルは含みません。",
     ]
@@ -147,13 +163,17 @@ def main(argv: list[str]) -> int:
         print(__doc__, file=sys.stderr)
         return 2
     project_dir = Path(args.project) if args.project else Path.cwd()
-    folders = [project_dir] + [Path(d) for d in args.extra_dir]
-    for folder in folders:
-        if not folder.is_dir():
-            print(f"フォルダが見つかりません: {folder}", file=sys.stderr)
-            return 2
+    if not project_dir.is_dir():
+        print(f"フォルダが見つかりません: {project_dir}", file=sys.stderr)
+        return 2
+    extras = []
+    for folder in (Path(d) for d in args.extra_dir):
+        if folder.is_dir():
+            extras.append(folder)
+        else:
+            print(f"注意: 追加のフォルダが見つからないので飛ばします: {folder}")
     user_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    items = scan(user_dir, project_dir, [Path(d) for d in args.extra_dir])
+    items = scan(user_dir, project_dir, extras)
     print(build_report(items))
     if not user_dir.is_dir() and not args.extra_dir:
         print(f"注意: Claude Code の置き場所（{user_dir}）がありません。ほかのエージェントなら --extra-dir でスキルのフォルダを足してください。")

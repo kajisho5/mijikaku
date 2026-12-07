@@ -34,6 +34,13 @@ class SkillFileTest(unittest.TestCase):
         description = re.search(r"(?m)^description: (.+)$", self.front).group(1)
         self.assertLessEqual(len(description), 120, f"説明文が {len(description)} 字あります")
         self.assertIn("毎回使う", description)
+        # 「詳しく」は止める合言葉ではない。本文と食い違わないように
+        self.assertNotIn("詳しく", description)
+        self.assertIn("ふつうに", description)
+
+    def test_switches_have_scope(self):
+        self.assertIn("「極短で」：その返答だけ", self.body)
+        self.assertIn("最後に言われたもの", self.body)
 
     def test_ultra_short_example_follows_own_rules(self):
         block = self.body[self.body.index("同じ完了報告の例"):]

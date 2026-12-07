@@ -95,6 +95,38 @@ class CompareTest(unittest.TestCase):
         errors, _ = sc.compare(a, b)
         self.assertEqual(errors, [])
 
+    def test_added_number_fails(self):
+        a = "# 開店\n\n釣り銭は、必ず 30 枚まで数えるようにしてください。\n"
+        b = "# 開店\n\n釣り銭は 30 枚まで。手数料 999999円。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertTrue(any("元にない数値" in e and "999999" in e for e in errors), errors)
+
+    def test_year_at_line_start_is_a_value(self):
+        a = "# 計画\n\n2026. 年度の目標を、きちんと確かめるようにしてください。\n"
+        b = "# 計画\n\n年度の目標を確かめる。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertTrue(any("数値が消えています" in e and "2026" in e for e in errors), errors)
+
+    def test_loss_and_move_reported_together(self):
+        a = "# 開店\n\n釣り銭は 30 枚、両替は 5 回までとしてください。\n\n# 閉店\n\n売上を必ず確かめるようにしてください。\n"
+        b = "# 開店\n\n釣り銭を数える。\n\n# 閉店\n\n売上は 30 枚で確かめる。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertTrue(any("数値が消えています" in e for e in errors), errors)
+        self.assertTrue(any("別の見出し" in e for e in errors), errors)
+
+    def test_same_heading_twice_is_told_apart(self):
+        a = "# 手順\n\n準備は 3 分かかりますので、注意してください。\n\n# 手順\n\n片付けをきちんと行ってください。\n"
+        b = "# 手順\n\n準備する。\n\n# 手順\n\n片付けは 3 分。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertTrue(any("別の見出し" in e for e in errors), errors)
+
+    def test_heading_rename_is_not_reported_as_move(self):
+        a = "# 開店\n\n釣り銭は、必ず 30 枚まで数えるようにしてください。\n"
+        b = "# 開店前\n\n釣り銭は 30 枚まで。\n"
+        errors, _ = sc.compare(a, b)
+        self.assertTrue(any("見出し" in e for e in errors), errors)
+        self.assertFalse(any("別の見出し" in e for e in errors), errors)
+
     def test_list_numbers_are_not_counted_as_values(self):
         a = "# 手順\n\n1. 最初にとても丁寧に準備をします\n2. 次に実行します\n"
         b = "# 手順\n\n- 準備する\n- 実行する\n"
@@ -152,6 +184,28 @@ class BackupGenerationTest(unittest.TestCase):
             self.assertEqual(left, ["memo.md.original-20261207-100000", "memo.md.original-20261207-130000",
                                     "memo.md.original-20261207-140000"])
 
+    def test_stray_files_are_not_backups(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            (folder / "note.md.original-0").write_text("手で置いた", encoding="utf-8")
+            for n in ("20261207-100000", "20261207-110000", "20261207-120000", "20261207-130000"):
+                (folder / f"note.md.original-{n}").write_text(n, encoding="utf-8")
+            removed = sc.prune_backups(folder, "note.md")
+            self.assertEqual([p.name for p in removed], ["note.md.original-20261207-110000"])
+            self.assertTrue((folder / "note.md.original-0").exists())
+            self.assertTrue((folder / "note.md.original-20261207-100000").exists())
+
+    def test_protected_backup_survives(self):
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            names = ["20261207-100000", "20261207-110000-1", "20261207-110000", "20261207-120000"]
+            for n in names:
+                (folder / f"memo.md.original-{n}").write_text(n, encoding="utf-8")
+            protect = folder / "memo.md.original-20261207-110000"
+            removed = sc.prune_backups(folder, "memo.md", protect=protect)
+            self.assertTrue(protect.exists())
+            self.assertNotIn(protect, removed)
+
     def test_few_backups_are_untouched(self):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
@@ -190,6 +244,32 @@ class CommandLineTest(unittest.TestCase):
             bad = self.run_script("check", str(copies[0]), str(target), backup_dir=backups)
             self.assertEqual(bad.returncode, 1)
             self.assertIn("不合格", bad.stdout)
+
+    def test_rapid_backups_keep_the_newest(self):
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as backups:
+            target = Path(work) / "note.md"
+            target.write_text(ORIGINAL, encoding="utf-8")
+            made = []
+            for _ in range(12):
+                done = self.run_script("backup", str(target), backup_dir=backups)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                path = Path(done.stdout.splitlines()[0].split("控え: ", 1)[1])
+                self.assertTrue(path.exists(), f"作った控えが消えています: {path.name}")
+                made.append(path)
+            left = sorted(p.name for p in Path(backups).rglob("note.md.original-*"))
+            self.assertEqual(len(left), 3)
+            self.assertIn(made[0].name, left)
+            self.assertIn(made[-1].name, left)
+            self.assertIn(made[-2].name, left)
+
+    def test_check_rejects_non_utf8(self):
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as backups:
+            a = Path(work) / "a.md"; a.write_text(ORIGINAL, encoding="utf-8")
+            b = Path(work) / "b.md"; b.write_bytes(b"\xff\xfe\x00")
+            done = self.run_script("check", str(a), str(b), backup_dir=backups)
+            self.assertEqual(done.returncode, 2)
+            self.assertIn("UTF-8", done.stderr)
+            self.assertNotIn("Traceback", done.stderr)
 
     def test_backup_refuses_secret_file(self):
         with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as backups:
